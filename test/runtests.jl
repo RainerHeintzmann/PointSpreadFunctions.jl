@@ -169,6 +169,22 @@ end
     @time p_wf = psf(sz,pp_ex; sampling=sampling);
     # @test ctr_test(p_ism[13], p_conf, 0.0001)
     @test isapprox(p_2p, abs2.(p_wf); rtol=0.000001)
+
+    # with a pinhole (before: an unsupported keyword error): the squared excitation times the emission
+    pp_ex2 = PSFParams(0.800,1.3,1.52; aplanatic=aplanatic_illumination, mode=Mode2Photon)
+    pp_em = PSFParams(0.5,1.3,1.52)
+    sz2 = (64,64,64)
+    p_2pc = psf(sz2, pp_ex2; pp_em=pp_em, pinhole=0.001, sampling=sampling)
+    ref = abs2.(psf(sz2, PSFParams(pp_ex2; mode=ModeWidefield); sampling=sampling)) .* psf(sz2, pp_em; sampling=sampling)
+    @test isapprox(p_2pc ./ sum(p_2pc), ref ./ sum(ref); rtol=0.05)
+    @test_throws ErrorException psf(sz2, pp_ex2; pinhole=1.0, sampling=sampling)   # pp_em missing
+    # the excitation modifier is applied once (before: twice, i.e. h_ex^4 for modify_square), also for an open pinhole
+    pp_c = PSFParams(0.5,1.3,1.52; mode=ModeConfocal)
+    pc_sq = psf(sz2, pp_c; pp_ex=PSFParams(pp_ex2; mode=ModeWidefield), pinhole=0.001, sampling=sampling, ex_modifier=modify_square)
+    @test isapprox(pc_sq ./ sum(pc_sq), ref ./ sum(ref); rtol=0.05)
+    pc_open = psf(sz2, pp_c; pp_ex=PSFParams(pp_ex2; mode=ModeWidefield), pinhole=Inf, sampling=sampling, ex_modifier=modify_square)
+    w_ex = psf(sz2, PSFParams(pp_ex2; mode=ModeWidefield); sampling=sampling)
+    @test isapprox(pc_open ./ sum(pc_open), abs2.(w_ex) ./ sum(abs2.(w_ex)); rtol=0.05)
 end
 
 @testset "4Pi PSF" begin

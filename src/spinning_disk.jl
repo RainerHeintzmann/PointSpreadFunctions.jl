@@ -269,7 +269,8 @@ function psf(::Type{ModeSpinningDisk}, sz::NTuple, pp_em::PSFParams; sampling=no
     T = pp_em.dtype
     sz3 = length(sz) < 3 ? (sz[1], sz[2], 1) : sz
     sampling3 = length(sampling) < 3 ? (sampling[1], sampling[2], one(sampling[1])) : sampling
-    psf_ex, psf_em = _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=use_resampling)
+    psf_ex, psf_em = _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=use_resampling,
+                                      ex_power=(ex_modifier === modify_square ? 2 : 1))
     psf_ex = reshape(ex_modifier(psf_ex), sz3)
     psf_em = reshape(psf_em, sz3)
     nx, ny = sz3[1], sz3[2]

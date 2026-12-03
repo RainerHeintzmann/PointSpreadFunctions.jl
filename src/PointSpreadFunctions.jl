@@ -110,10 +110,9 @@ function psf(::Type{ModeConfocal}, sz::NTuple, pp_em::PSFParams; sampling=nothin
         error("A confocal PSF cannot return an amplitude. Please use `return_amp=false`.")
     end
 
-    psf_ex, psf_em = _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=use_resampling)
-
-    # apply the two-photon effect for excitation if needed.
-    psf_ex =  ex_modifier(psf_ex)
+    # (`ex_modifier`, e.g. the two-photon square, is applied once, in `confocal_int`)
+    psf_ex, psf_em = _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=use_resampling,
+                                      ex_power=(ex_modifier === modify_square ? 2 : 1))
 
     pinhole_pix = pinhole_AU_to_pix(sz, pp_em, sampling, pinhole)
     res = confocal_int(psf_ex, psf_em, pp_em; pinhole_pix=pinhole_pix, pinhole_ft=pinhole_ft, pinhole_positions=pinhole_positions, ex_modifier=ex_modifier)
@@ -127,11 +126,13 @@ end
     _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true) -> (psf_ex, psf_em)
 
 The widefield excitation and emission intensity PSFs of a confocal-type PSF (their product is the
-result, so the sampling is checked for the combined wavelength). Used by `ModeConfocal` and `ModeSpinningDisk`.
+result, so the sampling is checked for the combined wavelength; `ex_power=2` for an excitation that is
+squared afterwards). Used by `ModeConfocal` and `ModeSpinningDisk`.
 """
-function _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true)
+function _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true, ex_power=1)
     # creat a pseudo parameter structure with the combined wavelength just to check the individual amplitude samplings of the final result.
-    λeff = 1 / (1/pp_ex.λ + 1/pp_em.λ)
+    # (`ex_power=2`: the excitation intensity is squared afterwards (two-photon), doubling its bandwidth)
+    λeff = 1 / (ex_power/pp_ex.λ + 1/pp_em.λ)
     pp_both = PSFParams(pp_em; λ=λeff)
     # the factor of two below, is since the amp psf can be twice undersampled, but the intensity psf not.
     check_amp_sampling(sz, pp_both, sampling .* 2.0)
@@ -338,15 +339,15 @@ function confocal_int(psf_ex, psf_em, pp_em;  pinhole_pix=nothing, pinhole_ft=di
     # This can be done a lot more efficiently by staying in Fourier space. Ideally even by only calculating half the range of the jinc function:
     # pinhole = real.(ift2d(jinc_r_2d(sz, pinhole .* AU_pix, pp_em.dtype)))
     # pinhole_ft = rfft2d(ifftshift(pinhole))
+    # apply two-photon or STED effect (only here: callers pass the plain excitation intensity)
+    psf_ex = ex_modifier(psf_ex)
+
     if !isnothing(pinhole_pix) && any(isinf.(pinhole_pix))
         return psf_ex
     end
 
     all_PSFs = Vector{typeof(psf_em)}();
     sz = size(psf_em)
-
-    # apply two-photon or STED effect 
-    psf_ex = ex_modifier(psf_ex)
 
     rfft_psf_em = rfft2d(psf_em)
     for p in pinhole_positions
@@ -491,12 +492,14 @@ julia> pp_ex = PSFParams(0.8,1.4,1.52; mode=Mode2Photon, aplanatic= aplanatic_il
 julia> p_2p = psf(sz,pp_ex; sampling=sampling);
 ```
 """
-function psf(::Type{Mode2Photon}, sz::NTuple, pp::PSFParams; sampling=nothing, pinhole=nothing, pinhole_ft=disc_pinhole_ft, pinhole_positions=[(0.0,0.0)], args...)
+function psf(::Type{Mode2Photon}, sz::NTuple, pp::PSFParams; sampling=nothing, pp_em=nothing, pinhole=nothing, pinhole_ft=disc_pinhole_ft, pinhole_positions=[(0.0,0.0)], args...)
     if isnothing(pinhole) 
         return abs2.(psf(ModeWidefield, sz, pp; sampling=sampling))
-    else
-        psf(ModeConfocal, sz, pp; ex_2p=true, pinhole=pinhole, sampling=sampling, pinhole_ft=pinhole_ft,pinhole_positions=pinhole_positions, args...) # confocal is able to handle this well
     end
+    isnothing(pp_em) && error("A two-photon PSF with a pinhole needs the emission PSF parameters `pp_em`.")
+    # `pp` is the excitation: a confocal PSF with the squared excitation intensity
+    return psf(ModeConfocal, sz, pp_em; pp_ex=pp, ex_modifier=modify_square, pinhole=pinhole, sampling=sampling,
+               pinhole_ft=pinhole_ft, pinhole_positions=pinhole_positions, args...)
 end
 
 """
