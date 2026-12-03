@@ -10,7 +10,8 @@ export get_Abbe_limit, get_Nyquist_limit, get_pupil_aperture
 export kz_mid_pos
 export modify_STED_exp, modify_STED_hyper, modify_ident, modify_square
 
-export ModeWidefield, ModeConfocal, Mode4Pi, ModeISM, Mode2Photon, ModeSTED, ModeLightsheet
+export ModeWidefield, ModeConfocal, Mode4Pi, ModeISM, Mode2Photon, ModeSTED, ModeLightsheet, ModeSpinningDisk
+export SpinningDisk, spinning_disk_preset, SPINNING_DISK_PRESETS
 export MethodRichardsWolf, MethodPropagate, MethodPropagateIterative, MethodShell, MethodSincR, MethodCZT
 
 include("aplanatic.jl")
@@ -19,6 +20,7 @@ include("util.jl")
 include("pupil_pol.jl")
 include("pupil.jl")
 include("aPSFs.jl")
+include("spinning_disk.jl")
 
 """
     psf(::Type{ModeWidefield}, sz::NTuple, pp::PSFParams; sampling=get_sampling(sz, pp))
@@ -108,33 +110,10 @@ function psf(::Type{ModeConfocal}, sz::NTuple, pp_em::PSFParams; sampling=nothin
         error("A confocal PSF cannot return an amplitude. Please use `return_amp=false`.")
     end
 
-    # creat a pseudo parameter structure with the combined wavelength just to check the individual amplitude samplings of the final result.
-    λeff = 1 / (1/pp_ex.λ + 1/pp_em.λ)
-    pp_both = PSFParams(pp_em; λ=λeff)
-    # the factor of two below, is since the amp psf can be twice undersampled, but the intensity psf not.
-    check_amp_sampling(sz, pp_both, sampling .* 2.0)
-
-    psf_ex = let
-        if use_resampling
-            fct_ex = (sz,my_sampling) -> psf(ModeWidefield, sz, pp_ex; sampling=my_sampling, use_resampling=use_resampling)
-            calc_with_resampling(fct_ex, sz, sampling, norm_amp=false)
-        else
-            psf(ModeWidefield, sz, pp_ex; sampling=sampling, use_resampling=use_resampling)
-        end
-    end
+    psf_ex, psf_em = _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=use_resampling)
 
     # apply the two-photon effect for excitation if needed.
-    psf_ex =  ex_modifier(psf_ex) 
-
-    # pp_em = PSFParams(pp, mode = ModeWidefield)
-    psf_em = let
-        if use_resampling
-            fct_em = (sz,my_sampling) -> psf(ModeWidefield, sz,pp_em; sampling=my_sampling, use_resampling=use_resampling)
-            calc_with_resampling(fct_em, sz, sampling, norm_amp=false)
-        else
-            psf(ModeWidefield, sz, pp_em; sampling=sampling, use_resampling=use_resampling)
-        end
-    end
+    psf_ex =  ex_modifier(psf_ex)
 
     pinhole_pix = pinhole_AU_to_pix(sz, pp_em, sampling, pinhole)
     res = confocal_int(psf_ex, psf_em, pp_em; pinhole_pix=pinhole_pix, pinhole_ft=pinhole_ft, pinhole_positions=pinhole_positions, ex_modifier=ex_modifier)
@@ -142,6 +121,27 @@ function psf(::Type{ModeConfocal}, sz::NTuple, pp_em::PSFParams; sampling=nothin
         res = dropdims(res, dims=3)
     end
     return res
+end
+
+"""
+    _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true) -> (psf_ex, psf_em)
+
+The widefield excitation and emission intensity PSFs of a confocal-type PSF (their product is the
+result, so the sampling is checked for the combined wavelength). Used by `ModeConfocal` and `ModeSpinningDisk`.
+"""
+function _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true)
+    # creat a pseudo parameter structure with the combined wavelength just to check the individual amplitude samplings of the final result.
+    λeff = 1 / (1/pp_ex.λ + 1/pp_em.λ)
+    pp_both = PSFParams(pp_em; λ=λeff)
+    # the factor of two below, is since the amp psf can be twice undersampled, but the intensity psf not.
+    check_amp_sampling(sz, pp_both, sampling .* 2.0)
+    one_psf(pp) = if use_resampling
+            fct = (sz,my_sampling) -> psf(ModeWidefield, sz, pp; sampling=my_sampling, use_resampling=use_resampling)
+            calc_with_resampling(fct, sz, sampling, norm_amp=false)
+        else
+            psf(ModeWidefield, sz, pp; sampling=sampling, use_resampling=use_resampling)
+        end
+    return one_psf(pp_ex), one_psf(pp_em)
 end
 
 """

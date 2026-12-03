@@ -6,6 +6,7 @@ struct ModeISM <: PSFMode end
 struct Mode2Photon <: PSFMode end
 struct Mode4Pi <: PSFMode end
 struct ModeSTED <: PSFMode end
+struct ModeSpinningDisk <: PSFMode end
 
 abstract type PSFMethod end
 struct MethodSincR <: PSFMethod end
@@ -160,6 +161,7 @@ Arguments:
     + ModeConfocal: Confocal microscopy
     + ModeISM: Image scanning microscopy
     + ModeSTED: stimulated emission depletion microscopy
+    + ModeSpinningDisk: Spinning-disk (Nipkow) confocal microscopy, with pinhole crosstalk and optical reassignment (SoRa)
     + ModeLSCylinder: Light-sheet microscopy illuminating with a cylindrical lens
     + ModeDSLM: Dynamically scanned light-sheet microscopy
 + method:         microscopy mode to calculate PSF for 

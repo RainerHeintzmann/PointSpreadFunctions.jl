@@ -180,6 +180,57 @@ end
     @test isapprox(sum(p_4pi[:,:,64]), 2.1654, rtol=0.01)
 end
 
+@testset "spinning disk PSF" begin
+    sz = (96, 96, 64); s = (0.04, 0.04, 0.12)
+    pp_em = PSFParams(0.52, 1.4, 1.518; mode=ModeSpinningDisk)
+    pp_ex = PSFParams(pp_em; λ=0.488, aplanatic=aplanatic_illumination)
+    nrm(h) = h ./ sum(h)
+    relerr(a, b) = sqrt(sum(abs2, nrm(a) .- nrm(b)) / sum(abs2, nrm(b)))
+    sdpsf(disk; kw...) = psf(sz, pp_em; pp_ex=pp_ex, disk=disk, magnification=100, sampling=s, kw...)
+    # a tiny pinhole without neighbours is a confocal PSF with a tiny pinhole (h_ex · h_em)
+    tiny = SpinningDisk(pinhole_diameter=0.5, pinhole_pitch=1e6)
+    @test relerr(sdpsf(tiny), psf(sz, PSFParams(pp_em; mode=ModeConfocal); pp_ex=pp_ex,
+                                  pinhole=0.005 / (1.22 * 0.52 / 1.4), sampling=s)) < 1e-3
+    # finite pinhole, no crosstalk: the camera sees the emission, so the pinhole blurs the excitation
+    d = SpinningDisk(pinhole_diameter=50.0, pinhole_pitch=253.0)
+    h_none = sdpsf(d; crosstalk=:none)
+    P = PointSpreadFunctions
+    pex, pem = P._ex_em_widefield(sz, pp_ex, pp_em, s)
+    pin = Float32.(P.rr((96, 96); scale=(0.04, 0.04)) .<= 0.25)          # 0.5 µm pinhole in the sample
+    ref = pem .* P.irfft2d(P.rfft2d(pex) .* P.rfft2d(P.ifftshift(pin)), 96)
+    @test relerr(h_none, ref) < 0.02
+    # crosstalk: in focus nearly nothing, out of focus between "none" and "uniform"
+    h_ex, h_un = sdpsf(d), sdpsf(d; crosstalk=:uniform)
+    @test maximum(h_ex) / maximum(h_none) < 1.01
+    ps(h) = vec(sum(h; dims=(1, 2))) ./ sum(h[:, :, 33])
+    @test ps(h_none)[43] < ps(h_ex)[43] < ps(h_un)[43]
+    # with many pinholes within R the exact neighbours carry the same total excitation as their mean
+    # density (with few, the exact one is lower: no pinholes inside the pitch, the "hard core")
+    dense = SpinningDisk(pinhole_diameter=10.0, pinhole_pitch=50.0)
+    f, dc = P._sd_fourier_factor(Float32, 96, 96, 0.04, 0.04, dense, 100; with_pinhole=false)
+    fu, dcu = P._sd_fourier_factor(Float32, 96, 96, 0.04, 0.04, dense, 100; with_pinhole=false, crosstalk=:uniform)
+    @test f[1, 1] + dc ≈ fu[1, 1] + dcu rtol = 0.05
+    f, dc = P._sd_fourier_factor(Float32, 96, 96, 0.04, 0.04, d, 100; with_pinhole=false)
+    @test f[1, 1] + dc < fu[1, 1] + dcu
+    # a larger pitch (CSU-W1) gives less crosstalk; a hexagonal position list equals :hex
+    @test ps(sdpsf(SpinningDisk(d; pinhole_pitch=500.0)))[43] < ps(h_ex)[43]
+    nb = P._sd_neighbours(d, 800.0)
+    @test sdpsf(SpinningDisk(d; layout=nb)) ≈ h_ex
+    # presets, overrides
+    @test spinning_disk_preset("Yokogawa CSU-W1 50um").pinhole_diameter == 50
+    @test isempty(spinning_disk_preset("Yokogawa CSU-W1 50um"; pinhole_pitch=480.0).unverified)
+    # optical reassignment: M = 1 through the reassignment sum equals the plain PSF; M = 0.5 is narrower
+    @test relerr(P._sd_reassigned(Float32, pex, pem, 0.04, 0.04, d, 100, 1.0; n=200), h_ex) < 0.02
+    function fwhm(h)
+        l = h[:, 49, 33] ./ maximum(h[:, 49, 33])
+        i = findfirst(>=(0.5), l)
+        return 2 * (49 - (i - 1 + (0.5 - l[i-1]) / (l[i] - l[i-1]))) * 0.04
+    end
+    @test fwhm(sdpsf(SpinningDisk(d; reassignment=0.5))) < 0.85 * fwhm(h_ex)
+    # 2-D
+    @test size(psf((64, 64), pp_em; pp_ex=pp_ex, disk="Yokogawa CSU-X1", magnification=60, sampling=(0.04, 0.04))) == (64, 64)
+end
+
 @testset "2D vs. 3D" begin
     sampling = (0.04,0.04)
     sz = (128,128)
