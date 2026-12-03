@@ -5,6 +5,18 @@ PointSpreadFunctions.psf
 PointSpreadFunctions.apsf
 ```
 
+## Spinning-disk microscopy
+
+`psf(ModeSpinningDisk, ...)` models a spinning (Nipkow) disk, including the crosstalk through neighbouring
+pinholes and optical photon reassignment (SoRa). The disk geometry is a `SpinningDisk`, e.g. one of the presets
+of common commercial systems (`spinning_disk_preset`, `SPINNING_DISK_PRESETS`).
+
+```@docs
+PointSpreadFunctions.SpinningDisk
+PointSpreadFunctions.spinning_disk_preset
+PointSpreadFunctions.SPINNING_DISK_PRESETS
+```
+
 ## Excitation Modifications
 
 These excitation modifications will be applied to incorporate the photophysics of the excitation process.
