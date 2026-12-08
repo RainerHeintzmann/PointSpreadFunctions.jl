@@ -613,26 +613,7 @@ function calc_with_resampling(fct, sz, sampling; norm_amp=true, dims=1:3)
         end
     end
 
-    extra_layers = 2
-    # size to first calculate in
-    small_sz=ceil.(Int,sz./2) .+ extra_layers
-    # size after upsampling
-    big_sz = small_sz .* 2  
-    small_sz, big_sz = let 
-        if sz[3]==1
-            (small_sz[1:2]...,1), (big_sz[1:2]...,1)
-        else
-            small_sz, big_sz
-        end        
-    end
-
-    small_sampling = let
-        if ~isnothing(sampling)
-            sampling .* big_sz ./ small_sz
-        else
-            nothing
-        end
-    end
+    small_sz, big_sz, small_sampling = _resampling_grid(sz, sampling)
 
     res_small = fct(small_sz, small_sampling)
 
@@ -659,4 +640,78 @@ function calc_with_resampling(fct, sz, sampling; norm_amp=true, dims=1:3)
     end
     # select the appropriate wanted size
     return select_region_view(res, new_size=sz) .* scale
+end
+
+# the (3D) size and sampling of the twice coarser grid of `calc_with_resampling`, and the size after upsampling
+function _resampling_grid(sz, sampling)
+    extra_layers = 2
+    # size to first calculate in
+    small_sz = ceil.(Int, sz ./ 2) .+ extra_layers
+    # size after upsampling
+    big_sz = small_sz .* 2
+    if sz[3] == 1
+        small_sz, big_sz = (small_sz[1:2]..., 1), (big_sz[1:2]..., 1)
+    end
+    small_sampling = isnothing(sampling) ? nothing : sampling .* big_sz ./ small_sz
+    return small_sz, big_sz, small_sampling
+end
+
+"""
+    amp_sampling_ok(sz, pp, sampling; factor=1)
+
+whether a grid of size `sz` and pixel pitch `sampling` samples the amplitude PSF of `pp` without aliasing
+(the criteria of `check_amp_sampling`, along Z only for more than one plane). `factor=2` asks the same for
+the intensity PSF, which has twice the bandwidth.
+"""
+function amp_sampling_ok(sz, pp::PSFParams, sampling; factor=1)
+    isnothing(sampling) && return true
+    sz, sampling = size_sampling_to3d(sz, sampling)
+    s = sampling .* factor
+    all(k_pupil(pp) ./ ((sz[1:2] .÷ 2) .* k_scale(sz, pp, s)[1:2]) .<= 1) || return false
+    return sz[3] <= 1 || k_dz(pp) / ((sz[3] ÷ 2) * k_scale(sz, pp, s)[3]) / 2 <= 1
+end
+
+"""
+    resampling_ok(sz, pp, sampling; intensity=false)
+
+whether `calc_with_resampling` may be used: the twice coarser grid it calculates on still samples the
+amplitude (`intensity=false`) or the intensity (`intensity=true`) of `pp` without aliasing. This holds for
+an intensity PSF sampled at (or finer than) its Nyquist limit. Otherwise the coarse amplitude aliases (the
+pupil wraps around in Fourier space), which shows as streaks through the focus and non-circular
+out-of-focus rings.
+"""
+function resampling_ok(sz, pp::PSFParams, sampling; intensity=false)
+    isnothing(sampling) && return true
+    sz, sampling = size_sampling_to3d(sz, sampling)
+    small_sz, _, small_sampling = _resampling_grid(sz, sampling)
+    return amp_sampling_ok(small_sz, pp, small_sampling; factor=intensity ? 2 : 1)
+end
+
+"""
+    xy_oversampling(sz, pp, sampling)
+
+the smallest odd integer factor by which the XY grid has to be refined such that the amplitude PSF of `pp`
+is sampled without aliasing (1 if it already is).
+"""
+function xy_oversampling(sz, pp::PSFParams, sampling)
+    isnothing(sampling) && return 1
+    sz, sampling = size_sampling_to3d(sz, sampling)
+    for f in 1:2:31
+        fsz = (f .* sz[1:2]..., 1)
+        fs = (sampling[1:2] ./ f..., sampling[3])
+        amp_sampling_ok(fsz, pp, fs) && return f
+    end
+    return 31
+end
+
+"""
+    point_sample_xy(fine, f, sz)
+
+the XY point samples (pitch `f` fine pixels) of an array `fine` calculated on an `f` times finer XY grid,
+such that the centre pixels (`size .÷ 2 .+ 1`) coincide, cut to the XY size `sz`.
+"""
+function point_sample_xy(fine, f, sz)
+    f == 1 && return fine
+    o = ntuple(d -> (size(fine, d) ÷ 2 + 1) - f * (sz[d] ÷ 2), 2)
+    return fine[o[1]:f:o[1] + f * (sz[1] - 1), o[2]:f:o[2] + f * (sz[2] - 1), ntuple(_ -> Colon(), ndims(fine) - 2)...]
 end

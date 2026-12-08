@@ -54,8 +54,22 @@ julia> p_dipole = psf(sz, pp_dipole; sampling=sampling);
 ```
 """
 function psf(::Type{ModeWidefield}, sz::NTuple, pp::PSFParams; sampling=nothing, use_resampling=true, return_amp=false) # unclear why the resampling seems to be so bad
+    # The amplitude is calculated on a twice coarser grid and upsampled (`use_resampling`) only if that grid
+    # still samples it, i.e. the intensity is sampled at its Nyquist limit. For a coarser (undersampled)
+    # intensity grid the coarse amplitude would alias (streaks through the focus, non-circular rings), so
+    # it is calculated directly on the grid. If even that undersamples the amplitude laterally, it is
+    # calculated on an (odd) integer times finer XY grid and point-sampled.
+    f = xy_oversampling(sz, pp, sampling)
+    if f > 1
+        szf = (f .* sz[1:2]..., sz[3:end]...)
+        sf = (sampling[1:2] ./ f..., sampling[3:end]...)
+        res_f, amp_f = psf(ModeWidefield, szf, pp; sampling=sf, use_resampling=use_resampling, return_amp=true)
+        # (the normalisation refers to the sum over the plane, which has f² times fewer pixels now)
+        res = point_sample_xy(res_f, f, sz) .* (f^2)
+        return return_amp ? (res, point_sample_xy(amp_f, f, sz) .* f) : res
+    end
     amp = let
-        if use_resampling
+        if use_resampling && resampling_ok(sz, pp, sampling)
             fct_ex = (sz,my_sampling) -> apsf(sz, pp, sampling=my_sampling, center_kz=true)
             calc_with_resampling(fct_ex, sz, sampling, norm_amp=true) # , shift_kz=kz_mid_pos(sz, pp, sampling)
         else
@@ -136,8 +150,10 @@ function _ex_em_widefield(sz, pp_ex, pp_em, sampling; use_resampling=true, ex_po
     pp_both = PSFParams(pp_em; λ=λeff)
     # the factor of two below, is since the amp psf can be twice undersampled, but the intensity psf not.
     check_amp_sampling(sz, pp_both, sampling .* 2.0)
-    one_psf(pp) = if use_resampling
-            fct = (sz,my_sampling) -> psf(ModeWidefield, sz, pp; sampling=my_sampling, use_resampling=use_resampling)
+    # The widefield intensities are calculated on a twice coarser grid (and their amplitudes on a twice
+    # coarser one again, see `psf(ModeWidefield, ...)`) only if that grid samples the intensity.
+    one_psf(pp) = if use_resampling && resampling_ok(sz, pp, sampling; intensity=true)
+            fct =(sz,my_sampling) -> psf(ModeWidefield, sz, pp; sampling=my_sampling, use_resampling=use_resampling)
             calc_with_resampling(fct, sz, sampling, norm_amp=false)
         else
             psf(ModeWidefield, sz, pp; sampling=sampling, use_resampling=use_resampling)

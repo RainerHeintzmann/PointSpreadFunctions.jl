@@ -269,4 +269,24 @@ end
     @test psf((16,16,16), PSFParams(0.5,1.4,1.52); sampling=(0.05,0.05,0.05)) != 0 # to test for a bug in NDTools.select_region
 end
 
+@testset "undersampled intensity (no aliased resampling)" begin
+    # NA 1.1 water at 0.14 µm: the intensity is undersampled (Nyquist 0.118 µm), the amplitude is not
+    # (0.236 µm), but it would be on the twice coarser grid of the resampling trick (streaks, square rings).
+    nrel(a, r) = (a = a ./ sum(a); r = r ./ sum(r); sqrt(sum(abs2, a .- r) / sum(abs2, r)))
+    sz = (48, 48, 16)
+    for (dx, f_expected) in ((0.14, 1), (0.26, 3))
+        s = (dx, dx, 0.3)
+        pp = PSFParams(0.52, 1.1, 1.33)
+        @test !PointSpreadFunctions.resampling_ok(sz, pp, s)
+        @test PointSpreadFunctions.xy_oversampling(sz, pp, s) == f_expected
+        big = psf((3 .* sz[1:2]..., sz[3]), pp; sampling=(dx / 3, dx / 3, 0.3), use_resampling=false)
+        ref = PointSpreadFunctions.point_sample_xy(big, 3, sz)
+        a = psf(sz, pp; sampling=s)
+        @test nrel(a, ref) < 0.03
+        @test a ≈ permutedims(a, (2, 1, 3)) rtol=1e-3  # x/y symmetric, no streaks
+    end
+    # a Nyquist-sampled intensity still uses the resampling trick
+    @test PointSpreadFunctions.resampling_ok(sz, PSFParams(0.52, 1.1, 1.33), (0.1, 0.1, 0.25))
+end
+
 return
